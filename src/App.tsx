@@ -5,10 +5,11 @@ import { PianoRollCanvas } from "./components/PianoRollCanvas";
 import { PlaybackEngine } from "./engine/playbackEngine";
 import { useMidiInput } from "./hooks/useMidiInput";
 import { AudioEngine } from "./services/audioEngine";
+import { readMidiDrop } from "./services/midiDrop";
 import {
-  addMidiFilesToLibrary,
   createMidiLibraryFolder,
   deleteMidiLibraryFile,
+  importMidiLibraryFiles,
   loadMidiLibrary,
   loadMidiLibraryFile,
   moveMidiLibraryFile,
@@ -35,7 +36,7 @@ export default function App() {
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [selectedLibraryFileId, setSelectedLibraryFileId] = useState<string | null>(null);
   const [libraryError, setLibraryError] = useState<string | null>(null);
-  const [isAddingLibraryFiles, setIsAddingLibraryFiles] = useState(false);
+  const [pendingLibraryImports, setPendingLibraryImports] = useState(0);
   const [enteringLibraryFileIds, setEnteringLibraryFileIds] = useState<string[]>([]);
   const [view, setView] = useState<AppView>("select");
   const [performanceKind, setPerformanceKind] = useState<PerformanceKind>("midi");
@@ -189,30 +190,41 @@ export default function App() {
     }
   }, [selectMidiFile]);
 
-  const handleAddLibraryFiles = useCallback(async (files: File[]) => {
-    const targetFolderId = selectedFolderId ?? library.folders[0]?.id;
-    if (!targetFolderId) return;
-
-    setIsAddingLibraryFiles(true);
+  const handleImportLibraryFiles = useCallback(async (source: File[] | DataTransfer) => {
+    setPendingLibraryImports((count) => count + 1);
     setLibraryError(null);
     try {
-      const addedFiles = await addMidiFilesToLibrary(files, targetFolderId);
-      const addedFileIds = addedFiles.map((file) => file.id);
+      const input = Array.isArray(source) ? { files: source, folders: [] } : await readMidiDrop(source);
+      if (input.files.length === 0 && input.folders.length === 0) return;
+
+      const targetFolderId = selectedFolderId ?? (await loadMidiLibrary()).folders[0].id;
+      const imported = await importMidiLibraryFiles(input, targetFolderId);
+      const addedFileIds = imported.files.map((file) => file.id);
       setEnteringLibraryFileIds((current) => [...new Set([...current, ...addedFileIds])]);
       await refreshLibrary(targetFolderId);
       window.setTimeout(() => {
         setEnteringLibraryFileIds((current) => current.filter((fileId) => !addedFileIds.includes(fileId)));
       }, 320);
-      if (addedFiles[0]) {
-        const storedFile = await loadMidiLibraryFile(addedFiles[0].id);
-        await selectMidiFile(storedFile, addedFiles[0].id);
+
+      const importedFolder = imported.folders[0];
+      if (importedFolder) {
+        setSelectedFolderId(importedFolder.id);
+        setSelectedLibraryFileId(null);
+        setMidi(null);
+        return;
+      }
+
+      const firstFile = imported.files[0];
+      if (firstFile) {
+        const storedFile = await loadMidiLibraryFile(firstFile.id);
+        await selectMidiFile(storedFile, firstFile.id);
       }
     } catch (error) {
       setLibraryError(error instanceof Error ? error.message : "MIDI 파일을 추가하지 못했습니다.");
     } finally {
-      setIsAddingLibraryFiles(false);
+      setPendingLibraryImports((count) => count - 1);
     }
-  }, [library.folders, refreshLibrary, selectMidiFile, selectedFolderId]);
+  }, [refreshLibrary, selectMidiFile, selectedFolderId]);
 
   const handleCreateFolder = useCallback(async (name: string) => {
     try {
@@ -342,10 +354,10 @@ export default function App() {
         selectedLibraryFileId={selectedLibraryFileId}
         selectedMode={settings.mode}
         libraryError={libraryError}
-        isAddingLibraryFiles={isAddingLibraryFiles}
+        isAddingLibraryFiles={pendingLibraryImports > 0}
         enteringLibraryFileIds={enteringLibraryFileIds}
         onModeSelect={handleModeSelect}
-        onAddFiles={handleAddLibraryFiles}
+        onImportFiles={handleImportLibraryFiles}
         onCreateFolder={handleCreateFolder}
         onSelectFolder={handleFolderSelect}
         onSelectLibraryFile={handleLibraryFileSelect}
@@ -459,7 +471,7 @@ type MidiSelectionScreenProps = {
   isAddingLibraryFiles: boolean;
   enteringLibraryFileIds: string[];
   onModeSelect: (mode: PracticeMode) => void;
-  onAddFiles: (files: File[]) => void;
+  onImportFiles: (source: File[] | DataTransfer) => void;
   onCreateFolder: (name: string) => void;
   onSelectFolder: (folderId: string) => void;
   onSelectLibraryFile: (fileId: string) => void;
@@ -481,7 +493,7 @@ function MidiSelectionScreen({
   isAddingLibraryFiles,
   enteringLibraryFileIds,
   onModeSelect,
-  onAddFiles,
+  onImportFiles,
   onCreateFolder,
   onSelectFolder,
   onSelectLibraryFile,
@@ -502,11 +514,6 @@ function MidiSelectionScreen({
   const [deletingLibraryFileIds, setDeletingLibraryFileIds] = useState<string[]>([]);
   const selectedFolderFiles = library.files.filter((file) => file.folderId === selectedFolderId);
   const selectedFolder = library.folders.find((folder) => folder.id === selectedFolderId);
-
-  const handleFiles = (files: FileList | File[]) => {
-    const nextFiles = Array.from(files);
-    if (nextFiles.length > 0) onAddFiles(nextFiles);
-  };
 
   const submitFolder = () => {
     if (!newFolderName.trim()) return;
@@ -534,7 +541,7 @@ function MidiSelectionScreen({
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
         setIsDraggingMidi(false);
-        handleFiles(event.dataTransfer.files);
+        onImportFiles(event.dataTransfer);
       }}
     >
       <section className="selection-panel">
@@ -564,14 +571,14 @@ function MidiSelectionScreen({
         <div className="midi-select-area">
           <label className="midi-drop-button">
             <Upload size={20} />
-            <span>{isAddingLibraryFiles ? "MIDI 복사 중" : "MIDI 파일 선택 또는 드롭"}</span>
+            <span>{isAddingLibraryFiles ? "MIDI 복사 중" : "MIDI 선택 · 파일 또는 폴더 드롭"}</span>
             <input
               type="file"
               multiple
               accept=".mid,.midi,audio/midi"
               onChange={(event) => {
-                const files = event.currentTarget.files;
-                if (files) handleFiles(files);
+                const files = Array.from(event.currentTarget.files ?? []);
+                if (files.length > 0) onImportFiles(files);
                 event.currentTarget.value = "";
               }}
             />
@@ -767,7 +774,7 @@ function MidiSelectionScreen({
               {selectedFolderFiles.length === 0 && (
                 <div className="empty-library">
                   <strong>아직 MIDI가 없습니다.</strong>
-                  <span>이 화면에 파일을 드롭하면 현재 폴더에 복사됩니다.</span>
+                  <span>파일을 드롭하면 현재 폴더에, 폴더를 드롭하면 같은 이름의 새 폴더에 복사됩니다.</span>
                 </div>
               )}
             </div>

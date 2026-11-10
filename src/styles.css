@@ -13,7 +13,7 @@
 body {
   margin: 0;
   min-width: 320px;
-  min-height: 100vh;
+  min-height: 100dvh;
   background: #0b0e13;
 }
 
@@ -72,24 +72,20 @@ input[type="checkbox"] {
 }
 
 .selection-shell {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
+  height: 100dvh;
+  overflow: hidden;
   background:
     linear-gradient(180deg, rgba(42, 73, 101, 0.18), transparent 42%),
     #0b0e13;
 }
 
 .selection-panel {
-  width: min(960px, 100%);
+  height: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   gap: 22px;
-  border: 1px solid #253041;
-  border-radius: 8px;
-  background: #0f141c;
-  padding: 22px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.34);
+  padding: 24px;
 }
 
 .selection-header {
@@ -191,8 +187,8 @@ input[type="checkbox"] {
 .library-manager {
   display: grid;
   grid-template-columns: minmax(190px, 240px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 14px;
-  min-height: 260px;
 }
 
 .library-folders,
@@ -240,6 +236,7 @@ input[type="checkbox"] {
 .library-file-list {
   min-height: 0;
   overflow: auto;
+  overscroll-behavior-y: contain;
   display: grid;
   align-content: start;
   gap: 7px;
@@ -998,14 +995,44 @@ label {
 
 @media (max-width: 900px) {
   .selection-header,
-  .midi-select-area,
-  .selection-actions,
   .library-manager {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .selection-panel {
-    padding: 16px;
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .selection-header,
+  .midi-select-area,
+  .library-manager {
+    gap: 8px;
+  }
+
+  .selection-header h1 {
+    font-size: clamp(16px, 5vw, 24px);
+    overflow-wrap: anywhere;
+  }
+
+  .midi-select-area {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .midi-drop-button {
+    min-height: 76px;
+    padding: 6px;
+  }
+
+  .selection-file-meta,
+  .library-folders,
+  .library-files {
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .library-manager {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   }
 
   .app-shell {

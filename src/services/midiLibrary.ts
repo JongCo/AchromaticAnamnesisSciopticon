@@ -13,6 +13,11 @@ type StoredMidiFile = MidiLibraryFile & {
   data: ArrayBuffer;
 };
 
+export type MidiLibraryImport = {
+  files: File[];
+  folders: { name: string; files: File[] }[];
+};
+
 export async function loadMidiLibrary(): Promise<MidiLibraryState> {
   const db = await openLibraryDb();
   await ensureDefaultFolder(db);
@@ -38,43 +43,58 @@ export async function createMidiLibraryFolder(name: string): Promise<MidiLibrary
   const trimmedName = name.trim();
   if (!trimmedName) throw new Error("폴더 이름을 입력해 주세요.");
 
-  const folder: MidiLibraryFolder = {
-    id: createId(),
-    name: trimmedName,
-    createdAt: Date.now(),
-  };
-
+  const folder = makeLibraryFolder(trimmedName);
   await putValue(db, FOLDERS_STORE, folder);
   return folder;
 }
 
-export async function addMidiFilesToLibrary(files: File[], folderId: string): Promise<MidiLibraryFile[]> {
+export async function importMidiLibraryFiles(
+  { files, folders }: MidiLibraryImport,
+  targetFolderId: string,
+): Promise<MidiLibraryState> {
   const db = await openLibraryDb();
-  const folder = await getValue<MidiLibraryFolder>(db, FOLDERS_STORE, folderId);
-  if (!folder) throw new Error("선택한 폴더를 찾을 수 없습니다.");
-
-  const midiFiles = files.filter(isMidiFile);
-  if (midiFiles.length === 0) throw new Error("MIDI 파일만 추가할 수 있습니다.");
-
-  const storedFiles: StoredMidiFile[] = [];
-  for (const file of midiFiles) {
-    const now = Date.now();
-    storedFiles.push({
-      id: createId(),
-      folderId,
-      name: file.name,
-      displayName: null,
-      size: file.size,
-      type: file.type || "audio/midi",
-      difficulty: DEFAULT_DIFFICULTY,
-      createdAt: now,
-      updatedAt: now,
-      data: await file.arrayBuffer(),
-    });
+  if (files.length > 0 && !(await getValue<MidiLibraryFolder>(db, FOLDERS_STORE, targetFolderId))) {
+    throw new Error("선택한 폴더를 찾을 수 없습니다.");
   }
 
-  await putMany(db, FILES_STORE, storedFiles);
-  return storedFiles.map(({ data: _data, ...file }) => file);
+  const importedFolders = folders.map(({ name }) => makeLibraryFolder(name));
+  const groups = [{ files, folderId: targetFolderId }, ...folders.map((folder, index) => ({
+    files: folder.files,
+    folderId: importedFolders[index].id,
+  }))];
+  const storedFiles: StoredMidiFile[] = [];
+  for (const group of groups) {
+    for (const file of group.files.filter(isMidiFile)) {
+      const now = Date.now();
+      storedFiles.push({
+        id: createId(),
+        folderId: group.folderId,
+        name: file.name,
+        displayName: null,
+        size: file.size,
+        type: file.type || "audio/midi",
+        difficulty: DEFAULT_DIFFICULTY,
+        createdAt: now,
+        updatedAt: now,
+        data: await file.arrayBuffer(),
+      });
+    }
+  }
+  if (storedFiles.length === 0 && importedFolders.length === 0) {
+    throw new Error("MIDI 파일만 추가할 수 있습니다.");
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction([FOLDERS_STORE, FILES_STORE], "readwrite");
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error);
+    const foldersStore = transaction.objectStore(FOLDERS_STORE);
+    const filesStore = transaction.objectStore(FILES_STORE);
+    importedFolders.forEach((folder) => foldersStore.add(folder));
+    storedFiles.forEach((file) => filesStore.add(file));
+  });
+
+  return { folders: importedFolders, files: storedFiles.map(({ data: _data, ...file }) => file) };
 }
 
 export async function loadMidiLibraryFile(fileId: string): Promise<File> {
@@ -211,16 +231,6 @@ function putValue<T>(db: IDBDatabase, storeName: string, value: T): Promise<void
   });
 }
 
-function putMany<T>(db: IDBDatabase, storeName: string, values: T[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(storeName, "readwrite");
-    const store = transaction.objectStore(storeName);
-    values.forEach((value) => store.put(value));
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
-  });
-}
-
 function deleteValue(db: IDBDatabase, storeName: string, id: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(storeName, "readwrite");
@@ -228,6 +238,10 @@ function deleteValue(db: IDBDatabase, storeName: string, id: string): Promise<vo
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
   });
+}
+
+function makeLibraryFolder(name: string): MidiLibraryFolder {
+  return { id: createId(), name, createdAt: Date.now() };
 }
 
 function isMidiFile(file: File): boolean {

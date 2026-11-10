@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { Buffer } from "node:buffer";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 test("starts on the MIDI selection screen and can enter free play", async ({ page }) => {
   await page.goto("/");
@@ -134,6 +136,103 @@ test("copies dropped MIDI files into app folders and reopens them later", async 
 
   await page.reload();
   await expect(page.locator(".library-file-select", { hasText: "dragged-etude.mid" })).toHaveCount(0);
+});
+
+test("imports dropped folders under their original names", async ({ page }, testInfo) => {
+  const etudes = testInfo.outputPath("Etudes");
+  const nested = join(etudes, "Advanced");
+  const sonatas = testInfo.outputPath("Sonatas");
+  const looseFile = testInfo.outputPath("loose.mid");
+  await Promise.all([mkdir(nested, { recursive: true }), mkdir(sonatas, { recursive: true })]);
+  const midi = makeTinyMidiFile();
+  await Promise.all([
+    writeFile(join(etudes, "etude.mid"), midi),
+    writeFile(join(nested, "advanced.MIDI"), midi),
+    writeFile(join(etudes, "notes.txt"), "Ignore this file"),
+    writeFile(join(sonatas, "sonata.mid"), midi),
+    writeFile(looseFile, midi),
+  ]);
+
+  await page.goto("/");
+  const libraryFolder = page.getByRole("button", { name: /^Library/ });
+  await expect(libraryFolder).toBeVisible();
+  const target = (await libraryFolder.boundingBox())!;
+  const session = await page.context().newCDPSession(page);
+  for (const type of ["dragEnter", "dragOver", "drop"] as const) {
+    await session.send("Input.dispatchDragEvent", {
+      type,
+      x: target.x + target.width / 2,
+      y: target.y + target.height / 2,
+      data: { items: [], files: [etudes, sonatas, looseFile], dragOperationsMask: 1 },
+    });
+  }
+
+  await expect(page.getByRole("button", { name: /^Etudes/ })).toHaveClass(/active/);
+  await expect(page.locator(".library-file-select")).toHaveCount(2);
+  await expect(page.locator(".library-file-select", { hasText: "etude.mid" })).toBeVisible();
+  await expect(page.locator(".library-file-select", { hasText: "advanced.MIDI" })).toBeVisible();
+
+  await page.reload();
+  await expect(page.locator(".library-file-select")).toHaveCount(1);
+  await expect(page.locator(".library-file-select", { hasText: "loose.mid" })).toBeVisible();
+  await page.getByRole("button", { name: /^Sonatas/ }).click();
+  await expect(page.locator(".library-file-select")).toHaveCount(1);
+  await expect(page.locator(".library-file-select", { hasText: "sonata.mid" })).toBeVisible();
+  await page.getByRole("button", { name: /^Etudes/ }).click();
+  await expect(page.locator(".library-file-select")).toHaveCount(2);
+  await page.locator(".library-file-select", { hasText: "advanced.MIDI" }).click();
+  await expect(page.getByText("1 tracks, 1 notes")).toBeVisible();
+});
+
+test("scrolls long folder and MIDI lists independently of the start buttons", async ({ page }) => {
+  const desktopViewport = { width: 1280, height: 600 };
+  await page.setViewportSize(desktopViewport);
+  await page.goto("/");
+
+  const panel = page.locator(".selection-panel");
+  const libraryArea = page.locator(".library-manager");
+  const startButton = page.getByRole("button", { name: "선택한 MIDI로 시작" });
+  expect(await panel.boundingBox()).toEqual({ x: 0, y: 0, ...desktopViewport });
+  const emptyLibraryPosition = await libraryArea.boundingBox();
+  const emptyStartPosition = await startButton.boundingBox();
+
+  const midi = Buffer.from(makeTinyMidiFile());
+  await page.locator('input[type="file"]').setInputFiles(Array.from({ length: 24 }, (_, index) => ({
+    name: `Piece ${index + 1}.mid`,
+    mimeType: "audio/midi",
+    buffer: midi,
+  })));
+  await expect(startButton).toBeEnabled();
+
+  const folders = page.locator(".folder-list");
+  const files = page.locator(".library-file-list");
+  const folderName = page.getByPlaceholder("새 폴더");
+  for (let index = 1; index <= 18; index++) {
+    await folderName.fill(`Folder ${index}`);
+    await folderName.press("Enter");
+    await expect(folders.getByRole("button")).toHaveCount(index + 1);
+  }
+
+  expect(await libraryArea.boundingBox()).toEqual(emptyLibraryPosition);
+  expect(await startButton.boundingBox()).toEqual(emptyStartPosition);
+
+  for (const viewport of [desktopViewport, { width: 320, height: 568 }]) {
+    await page.setViewportSize(viewport);
+    await expect(startButton).toBeInViewport({ ratio: 1 });
+    const startPosition = await startButton.boundingBox();
+    await folders.evaluate((list) => { list.scrollTop = 0; });
+    await files.evaluate((list) => { list.scrollTop = 0; });
+    await folders.hover();
+    await page.mouse.wheel(0, 150);
+    await expect.poll(() => folders.evaluate((list) => list.scrollTop)).toBeGreaterThan(0);
+    expect(await files.evaluate((list) => list.scrollTop)).toBe(0);
+
+    await files.hover();
+    await page.mouse.wheel(0, 150);
+    await expect.poll(() => files.evaluate((list) => list.scrollTop)).toBeGreaterThan(0);
+    expect(await startButton.boundingBox()).toEqual(startPosition);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(viewport.height);
+  }
 });
 
 async function dropMidiFile(page: Page, name: string): Promise<void> {
