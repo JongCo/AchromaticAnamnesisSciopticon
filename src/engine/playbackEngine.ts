@@ -8,7 +8,7 @@ import type {
   PracticeWaitGroup,
   ScoreState,
 } from "../types";
-import { AudioEngine } from "../services/audioEngine";
+import type { AudioEngine } from "../services/audioEngine";
 import { beatLengthAtTime, clamp, isInsideRange } from "../utils/music";
 
 type NoteRuntime = {
@@ -50,9 +50,15 @@ export class PlaybackEngine {
   }
 
   setSettings(settings: AppSettings): void {
+    const wasGuidePractice = this.isGuidePractice;
     this.settings = settings;
+    if (wasGuidePractice !== this.isGuidePractice) {
+      this.resetJudgement();
+      this.audio.stopAll();
+    }
     this.audio.setPreset(settings.soundPreset);
-    this.audio.setMasterVolume(settings.masterVolume);
+    this.audio.setPerformanceVolume(settings.masterVolume);
+    this.audio.setGuideSound(settings.guideSound);
     this.audio.setReverb(settings.reverb);
   }
 
@@ -78,10 +84,11 @@ export class PlaybackEngine {
   }
 
   isManualNote(note: ParsedNote): boolean {
-    return this.settings.selectedTrackIds.includes(note.trackId) && isInsideRange(note.midi, this.settings.userKeyRange);
+    return !this.isGuidePractice && this.settings.selectedTrackIds.includes(note.trackId) && isInsideRange(note.midi, this.settings.userKeyRange);
   }
 
   play(): void {
+    if (this.isGuidePractice && this.midi && this.timeSec >= this.midi.durationSec) this.seek(0);
     if (this.timeSec === 0) {
       this.timeSec = -START_LEAD_IN_SEC;
     }
@@ -93,6 +100,11 @@ export class PlaybackEngine {
     this.playing = false;
     this.lastFrameMs = null;
     this.audio.stopAll();
+    if (this.isGuidePractice) {
+      for (const runtime of this.noteRuntime.values()) {
+        if (!runtime.autoStopped) runtime.autoStarted = false;
+      }
+    }
   }
 
   stop(): void {
@@ -106,7 +118,6 @@ export class PlaybackEngine {
     this.timeSec = clamp(seconds, 0, this.midi?.durationSec ?? 0);
     this.lastFrameMs = null;
     this.restUntilMs = null;
-    this.waitGroup = { startTick: null, pending: [], completed: [] };
     this.resetJudgement();
     this.audio.stopAll();
   }
@@ -128,15 +139,16 @@ export class PlaybackEngine {
     this.lastFrameMs = frameMs;
     const nextTime = clamp(this.timeSec + delta, -START_LEAD_IN_SEC, this.midi.durationSec);
 
-    if (this.settings.mode === "practice") {
+    if (this.settings.mode === "practice" && !this.isGuidePractice) {
       this.advancePractice(nextTime);
     } else {
       this.timeSec = nextTime;
-      this.updateGameJudgement();
+      if (this.settings.mode === "game") this.updateGameJudgement();
     }
 
     this.updateAutoPlayback();
     this.handleAbLoop(frameMs);
+    if (this.isGuidePractice && this.timeSec >= this.midi.durationSec) this.playing = false;
   }
 
   async handleMidiMessage(message: MidiNoteMessage): Promise<void> {
@@ -149,10 +161,10 @@ export class PlaybackEngine {
       stack.push(voiceId);
       this.userVoiceStacks.set(message.midi, stack);
       this.audio.noteOn(voiceId, message.midi, message.velocity);
-      if (this.settings.mode === "practice") {
-        this.handlePracticeNoteOn(message.midi, correctedTime);
-      } else {
+      if (this.settings.mode === "game") {
         this.handleGameNoteOn(message.midi, correctedTime);
+      } else if (!this.isGuidePractice) {
+        this.handlePracticeNoteOn(message.midi, correctedTime);
       }
     } else {
       this.pressedNotes.delete(message.midi);
@@ -160,15 +172,20 @@ export class PlaybackEngine {
       const voiceId = stack.shift();
       if (voiceId) this.audio.noteOff(voiceId);
       this.userVoiceStacks.set(message.midi, stack);
-      if (this.settings.mode === "practice") {
-        this.updatePracticeWaitGroupProgress();
-      } else {
+      if (this.settings.mode === "game") {
         this.handleGameNoteOff(message.midi, correctedTime);
+      } else if (!this.isGuidePractice) {
+        this.updatePracticeWaitGroupProgress();
       }
     }
   }
 
+  private get isGuidePractice(): boolean {
+    return this.settings.mode === "practice" && this.settings.practicePlayback === "guide";
+  }
+
   private resetJudgement(): void {
+    this.waitGroup = { startTick: null, pending: [], completed: [] };
     this.noteRuntime.clear();
     this.completedPracticeStartTicks.clear();
     this.score = { hits: 0, misses: 0, early: 0, late: 0 };
@@ -375,7 +392,7 @@ export class PlaybackEngine {
       if (!shouldAuto) continue;
       if (!runtime.autoStarted && note.startSec <= this.timeSec && note.endSec >= this.timeSec) {
         runtime.autoStarted = true;
-        this.audio.noteOn(`auto-${note.id}`, note.midi, note.velocity);
+        this.audio.noteOn(`auto-${note.id}`, note.midi, note.velocity, this.isGuidePractice ? "guide" : "performance");
       }
       if (runtime.autoStarted && !runtime.autoStopped && note.endSec <= this.timeSec) {
         runtime.autoStopped = true;

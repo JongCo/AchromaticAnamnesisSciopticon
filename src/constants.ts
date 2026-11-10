@@ -158,6 +158,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showNoteNames: "pitch-octave",
   soundPreset: "Acoustic Grand Piano",
   masterVolume: 0.82,
+  guideSound: { preset: "Acoustic Grand Piano", volume: 0.82 },
   reverb: {
     mix: 0.2,
     decay: 2.4,
@@ -178,6 +179,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     restBeats: 4,
   },
   mode: "game",
+  practicePlayback: "wait",
   selectedMidiInputId: null,
   selectedMidiInputName: null,
 };

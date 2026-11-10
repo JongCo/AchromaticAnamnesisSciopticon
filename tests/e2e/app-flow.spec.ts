@@ -77,6 +77,28 @@ test("uploads a MIDI file before entering the selected practice mode", async ({ 
   await expect(page.getByRole("button", { name: "Game" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Practice" })).toHaveCount(0);
   await expect(page.getByTitle("Play")).toBeVisible();
+  await expect(page.getByRole("button", { name: "입력 대기" })).toHaveAttribute("aria-pressed", "true");
+  const guidePreset = page.getByRole("combobox", { name: "가이드 음색" });
+  const guideVolume = page.getByRole("slider", { name: "가이드 볼륨" });
+  await expect(guidePreset).toHaveCount(0);
+  await expect(guideVolume).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "내장 SoundFont 준비 중" })).toHaveCount(0, { timeout: 30_000 });
+  await page.getByRole("button", { name: "가이드 모드" }).click();
+  await expect(page.getByRole("button", { name: "가이드 모드" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".mode-pill")).toHaveText("가이드 모드");
+  await expect(page.getByText(/^Pending:/)).toHaveCount(0);
+
+  await guidePreset.selectOption("Music Box");
+  await guideVolume.fill("0.37");
+  await expect(page.getByRole("combobox", { name: "Sound", exact: true })).toHaveValue("Acoustic Grand Piano");
+  await expect(page.getByRole("slider", { name: "연주 볼륨" })).toHaveValue("0.82");
+
+  await page.getByRole("button", { name: "입력 대기" }).click();
+  await expect(guidePreset).toHaveCount(0);
+  await expect(guideVolume).toHaveCount(0);
+  await page.getByRole("button", { name: "가이드 모드" }).click();
+  await expect(guidePreset).toHaveValue("Music Box");
+  await expect(guideVolume).toHaveValue("0.37");
 });
 
 test("copies dropped MIDI files into app folders and reopens them later", async ({ page }) => {

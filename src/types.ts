@@ -93,6 +93,11 @@ export type ReverbSettings = {
   damp: number;
 };
 
+export type GuideSoundSettings = {
+  preset: string;
+  volume: number;
+};
+
 export type AppSettings = {
   selectedTrackIds: string[];
   userKeyRange: UserKeyRange;
@@ -104,11 +109,13 @@ export type AppSettings = {
   showNoteNames: NoteNameMode;
   soundPreset: string;
   masterVolume: number;
+  guideSound: GuideSoundSettings;
   reverb: ReverbSettings;
   keyboardColors: KeyboardColors;
   noteColors: NoteColors;
   abLoop: AbLoopSettings;
   mode: PracticeMode;
+  practicePlayback: "wait" | "guide";
   selectedMidiInputId: string | null;
   selectedMidiInputName: string | null;
 };

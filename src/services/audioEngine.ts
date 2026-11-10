@@ -1,13 +1,15 @@
 import { WorkletSynthesizer } from "spessasynth_lib";
-import { SOUND_PRESETS } from "../constants";
-import type { ReverbSettings } from "../types";
+import { DEFAULT_SETTINGS, SOUND_PRESETS } from "../constants";
+import type { GuideSoundSettings, ReverbSettings } from "../types";
 
 type ActiveVoice = {
   midi: number;
+  channel: number;
   timeoutId?: number;
 };
 
 const SYNTH_CHANNEL = 0;
+const GUIDE_CHANNEL = 1;
 const SOUNDFONT_ID = "musescore-general";
 const SOUNDFONT_PATH = "soundfonts/MuseScore_General.sf3";
 const WORKLET_PATH = "spessasynth_processor.min.js";
@@ -17,8 +19,9 @@ export class AudioEngine {
   private synth: WorkletSynthesizer | null = null;
   private initialization: Promise<void> | null = null;
   private voices = new Map<string, ActiveVoice>();
-  private preset = "Acoustic Grand Piano";
-  private volume = 0.82;
+  private preset = DEFAULT_SETTINGS.soundPreset;
+  private volume = DEFAULT_SETTINGS.masterVolume;
+  private guideSound = DEFAULT_SETTINGS.guideSound;
   private reverb: ReverbSettings = { mix: 0.2, decay: 2.4, damp: 6000 };
   private reverbInput: GainNode | null = null;
   private dryGain: GainNode | null = null;
@@ -28,13 +31,23 @@ export class AudioEngine {
   private impulseUpdateTimer: number | null = null;
 
   setPreset(preset: string): void {
+    if (this.preset === preset) return;
     this.preset = preset;
-    this.applyPreset();
+    this.applyPreset(SYNTH_CHANNEL, preset);
   }
 
-  setMasterVolume(volume: number): void {
-    this.volume = Math.min(8, Math.max(0, volume));
-    this.synth?.setSystemParameter("gain", this.volume);
+  setPerformanceVolume(volume: number): void {
+    this.volume = clamp(volume, 0, 8);
+    this.synth?.midiChannels[SYNTH_CHANNEL].setSystemParameter("gain", this.volume);
+  }
+
+  setGuideSound({ preset, volume }: GuideSoundSettings): void {
+    const gain = clamp(volume, 0, 8);
+    if (preset !== this.guideSound.preset) this.applyPreset(GUIDE_CHANNEL, preset);
+    if (gain !== this.guideSound.volume) {
+      this.synth?.midiChannels[GUIDE_CHANNEL].setSystemParameter("gain", gain);
+    }
+    this.guideSound = { preset, volume: gain };
   }
 
   setReverb(settings: ReverbSettings): void {
@@ -70,20 +83,21 @@ export class AudioEngine {
     }
   }
 
-  noteOn(id: string, midi: number, velocity = 0.8): void {
+  noteOn(id: string, midi: number, velocity = 0.8, source: "performance" | "guide" = "performance"): void {
     if (!this.synth || this.voices.has(id)) return;
     const normalizedVelocity = Math.round(Math.min(1, Math.max(0, velocity)) * 127);
     if (normalizedVelocity === 0) return;
 
-    this.voices.set(id, { midi });
-    this.synth.noteOn(SYNTH_CHANNEL, midi, normalizedVelocity);
+    const channel = source === "guide" ? GUIDE_CHANNEL : SYNTH_CHANNEL;
+    this.voices.set(id, { midi, channel });
+    this.synth.noteOn(channel, midi, normalizedVelocity);
   }
 
   noteOff(id: string): void {
     const voice = this.voices.get(id);
     if (!voice || !this.synth) return;
     if (voice.timeoutId) window.clearTimeout(voice.timeoutId);
-    this.synth.noteOff(SYNTH_CHANNEL, voice.midi);
+    this.synth.noteOff(voice.channel, voice.midi);
     this.voices.delete(id);
   }
 
@@ -117,8 +131,10 @@ export class AudioEngine {
       const soundFont = await loadBundledSoundFont();
       await synth.soundBankManager.addSoundBank(soundFont, SOUNDFONT_ID);
       this.synth = synth;
-      this.applyPreset();
-      synth.setSystemParameter("gain", this.volume);
+      this.applyPreset(SYNTH_CHANNEL, this.preset);
+      this.applyPreset(GUIDE_CHANNEL, this.guideSound.preset);
+      synth.midiChannels[SYNTH_CHANNEL].setSystemParameter("gain", this.volume);
+      synth.midiChannels[GUIDE_CHANNEL].setSystemParameter("gain", this.guideSound.volume);
     } catch (error) {
       if (this.impulseUpdateTimer !== null) window.clearTimeout(this.impulseUpdateTimer);
       this.impulseUpdateTimer = null;
@@ -181,10 +197,10 @@ export class AudioEngine {
     }, 80);
   }
 
-  private applyPreset(): void {
+  private applyPreset(channel: number, preset: string): void {
     if (!this.synth) return;
-    const program = SOUND_PRESETS.findIndex((item) => item.name === this.preset);
-    this.synth.programChange(SYNTH_CHANNEL, program >= 0 ? program : 0);
+    const program = SOUND_PRESETS.findIndex((item) => item.name === preset);
+    this.synth.programChange(channel, program >= 0 ? program : 0);
   }
 }
 

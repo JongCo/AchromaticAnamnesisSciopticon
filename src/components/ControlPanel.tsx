@@ -85,6 +85,7 @@ export function ControlPanel(props: ControlPanelProps) {
     onStartCalibration,
   } = props;
 
+  const isWaitingPractice = settings.practicePlayback === "wait";
   const accuracy = score.hits + score.misses === 0 ? 100 : (score.hits / (score.hits + score.misses)) * 100;
   const updateKeyboardColor = (target: KeyboardColorTarget, color: string) => {
     onSettingsChange({
@@ -144,7 +145,56 @@ export function ControlPanel(props: ControlPanelProps) {
         </section>
       )}
 
-      {!isFreePlay && (
+      {!isFreePlay && settings.mode === "practice" && (
+        <section className="panel-section practice-status" aria-label="연습 방식">
+          <div className="section-title">연습 방식</div>
+          <div className="segmented">
+            <button
+              type="button"
+              className={isWaitingPractice ? "active" : ""}
+              aria-pressed={isWaitingPractice}
+              onClick={() => onSettingsChange({ ...settings, practicePlayback: "wait" })}
+            >
+              입력 대기
+            </button>
+            <button
+              type="button"
+              className={isWaitingPractice ? "" : "active"}
+              aria-pressed={!isWaitingPractice}
+              onClick={() => onSettingsChange({ ...settings, practicePlayback: "guide" })}
+            >
+              가이드 모드
+            </button>
+          </div>
+          {isWaitingPractice ? (
+            <>
+              <p>Tick: {waitGroup.startTick ?? "-"}</p>
+              <p>Pending: {waitGroup.pending.map(midiToPitchOctave).join(", ") || "-"}</p>
+              <p>Done: {waitGroup.completed.map(midiToPitchOctave).join(", ") || "-"}</p>
+            </>
+          ) : (
+            <div className="option-subsection">
+              <SoundPresetSelect
+                label="가이드 음색"
+                value={settings.guideSound.preset}
+                onChange={(preset) => onSettingsChange({ ...settings, guideSound: { ...settings.guideSound, preset } })}
+              />
+              <RangeControl
+                label="가이드 볼륨"
+                min={0}
+                max={8}
+                step={0.01}
+                value={settings.guideSound.volume}
+                suffix=""
+                displayValue={`${Math.round(settings.guideSound.volume * 100)}%`}
+                onChange={(volume) => onSettingsChange({ ...settings, guideSound: { ...settings.guideSound, volume } })}
+              />
+            </div>
+          )}
+        </section>
+      )}
+
+      {!isFreePlay && (settings.mode === "game" || isWaitingPractice) && (
         <section className="panel-section metrics">
           <div>
             <span>Hit</span>
@@ -165,32 +215,11 @@ export function ControlPanel(props: ControlPanelProps) {
         </section>
       )}
 
-      {!isFreePlay && settings.mode === "practice" && (
-        <section className="panel-section practice-status">
-          <div className="section-title">Practice Wait</div>
-          <p>Tick: {waitGroup.startTick ?? "-"}</p>
-          <p>Pending: {waitGroup.pending.map(midiToPitchOctave).join(", ") || "-"}</p>
-          <p>Done: {waitGroup.completed.map(midiToPitchOctave).join(", ") || "-"}</p>
-        </section>
-      )}
-
       <CollapsibleSection title="오디오" defaultOpen>
         <div className="grid-two">
-          <label>
-            Sound
-            <select
-              value={settings.soundPreset}
-              onChange={(event) => onSoundPresetChange(event.currentTarget.value)}
-            >
-              {SOUND_PRESETS.map((preset) => (
-                <option key={preset.soundFontId} value={preset.name}>
-                  {preset.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SoundPresetSelect label="Sound" value={settings.soundPreset} onChange={onSoundPresetChange} />
           <RangeControl
-            label="Master Volume"
+            label="연주 볼륨"
             min={0}
             max={8}
             step={0.01}
@@ -542,6 +571,21 @@ function HsvColorPicker({ label, value, onChange }: HsvColorPickerProps) {
         <input type="range" min={0} max={100} step={1} value={hsv.v} onChange={(event) => setChannel("v", Number(event.currentTarget.value))} />
       </label>
     </div>
+  );
+}
+
+function SoundPresetSelect({ label, value, onChange }: { label: string; value: string; onChange: (preset: string) => void }) {
+  return (
+    <label>
+      {label}
+      <select value={value} onChange={(event) => onChange(event.currentTarget.value)}>
+        {SOUND_PRESETS.map((preset) => (
+          <option key={preset.soundFontId} value={preset.name}>
+            {preset.name}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 

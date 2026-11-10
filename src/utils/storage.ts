@@ -1,5 +1,10 @@
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY, SOUND_PRESETS } from "../constants";
-import type { AppSettings } from "../types";
+import type { AppSettings, GuideSoundSettings } from "../types";
+
+type StoredSettings = Partial<Omit<AppSettings, "practicePlayback" | "guideSound">> & {
+  practicePlayback?: AppSettings["practicePlayback"] | "auto";
+  guideSound?: Partial<GuideSoundSettings>;
+};
 
 const LEGACY_SOUND_PRESETS: Record<string, string> = {
   Piano: "Acoustic Grand Piano",
@@ -13,12 +18,18 @@ export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const parsed = JSON.parse(raw) as StoredSettings;
     const soundPreset = normalizeSoundPreset(parsed.soundPreset);
+    const guideVolume = parsed.guideSound?.volume ?? parsed.masterVolume ?? DEFAULT_SETTINGS.guideSound.volume;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
       soundPreset,
+      practicePlayback: parsed.practicePlayback === "auto" || parsed.practicePlayback === "guide" ? "guide" : "wait",
+      guideSound: {
+        preset: normalizeSoundPreset(parsed.guideSound?.preset ?? soundPreset),
+        volume: Number.isFinite(guideVolume) ? Math.min(8, Math.max(0, guideVolume)) : DEFAULT_SETTINGS.guideSound.volume,
+      },
       userKeyRange: {
         ...DEFAULT_SETTINGS.userKeyRange,
         ...parsed.userKeyRange,

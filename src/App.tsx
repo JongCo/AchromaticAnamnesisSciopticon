@@ -57,6 +57,7 @@ export default function App() {
   const activeLibraryFile = performanceKind === "midi"
     ? library.files.find((file) => file.id === selectedLibraryFileId) ?? null
     : null;
+  const modeLabel = settings.mode === "practice" && settings.practicePlayback === "guide" ? "가이드 모드" : settings.mode;
 
   const prepareSoundFont = useCallback(async (): Promise<boolean> => {
     if (audio.isReady()) return true;
@@ -440,7 +441,7 @@ export default function App() {
                 : `난이도 ${activeLibraryFile?.difficulty ?? 1}/20`}
             </p>
           </div>
-          <div className="mode-pill">{performanceKind === "free" ? "Free Play" : settings.mode}</div>
+          <div className="mode-pill">{performanceKind === "free" ? "Free Play" : modeLabel}</div>
         </header>
         <PianoRollCanvas
           midi={activeMidi}
