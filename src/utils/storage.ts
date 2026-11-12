@@ -42,6 +42,7 @@ export function loadSettings(): AppSettings {
         ...DEFAULT_SETTINGS.noteColors,
         ...parsed.noteColors,
       },
+      trackNoteColors: parsed.trackNoteColors ?? DEFAULT_SETTINGS.trackNoteColors,
       reverb: {
         ...DEFAULT_SETTINGS.reverb,
         ...parsed.reverb,

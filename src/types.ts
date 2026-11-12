@@ -113,6 +113,7 @@ export type AppSettings = {
   reverb: ReverbSettings;
   keyboardColors: KeyboardColors;
   noteColors: NoteColors;
+  trackNoteColors: Record<string, Record<string, Partial<NoteColors>>>;
   abLoop: AbLoopSettings;
   mode: PracticeMode;
   practicePlayback: "wait" | "guide";

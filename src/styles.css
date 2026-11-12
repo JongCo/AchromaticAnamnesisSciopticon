@@ -680,6 +680,43 @@ small {
   overflow: auto;
 }
 
+.track-list:has(.track-color-editor) {
+  max-height: 320px;
+}
+
+.track-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.track-color-swatches {
+  display: flex;
+  gap: 3px;
+}
+
+.track-color-swatches .color-swatch {
+  width: 10px;
+  height: 10px;
+}
+
+.track-color-toggle {
+  width: 34px;
+  padding: 0;
+}
+
+.track-color-toggle[aria-expanded="true"] {
+  border-color: #6ee7d8;
+  background: #213246;
+}
+
+.track-color-editor {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 4px;
+}
+
 .checkbox-row {
   display: flex;
   align-items: center;

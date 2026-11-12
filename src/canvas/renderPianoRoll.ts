@@ -1,6 +1,7 @@
 import { JUDGEMENT_LINE_OFFSET, KEYBOARD_HEIGHT, PIANO_MAX_MIDI, PIANO_MIN_MIDI } from "../constants";
 import type { EngineSnapshot } from "../engine/playbackEngine";
-import type { AppSettings, ParsedMidi, ParsedNote, ViewRange } from "../types";
+import type { AppSettings, NoteColors, ParsedMidi, ParsedNote, ViewRange } from "../types";
+import { hexToHsv, hsvToHex } from "../utils/colors";
 import { isInsideRange, midiToPitch, midiToPitchOctave } from "../utils/music";
 
 type RenderOptions = {
@@ -9,6 +10,7 @@ type RenderOptions = {
   height: number;
   midi: ParsedMidi | null;
   settings: AppSettings;
+  trackNoteColors: ReadonlyMap<string, NoteColors>;
   viewRange: ViewRange;
   snapshot: EngineSnapshot;
   zoom: number;
@@ -17,7 +19,7 @@ type RenderOptions = {
 };
 
 export function renderPianoRoll(options: RenderOptions): void {
-  const { ctx, width, height, midi, settings, snapshot, zoom, panMidi, viewRange, isManualNote } = options;
+  const { ctx, width, height, midi, settings, trackNoteColors, snapshot, zoom, panMidi, viewRange, isManualNote } = options;
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = "#11151d";
   ctx.fillRect(0, 0, width, height);
@@ -28,7 +30,7 @@ export function renderPianoRoll(options: RenderOptions): void {
   const keyWidth = width / (visibleRange.maxMidi - visibleRange.minMidi + 1);
 
   drawGrid(ctx, width, noteAreaHeight, visibleRange, keyWidth, settings, snapshot);
-  if (midi) drawNotes(ctx, midi.notes, noteAreaHeight, judgementY, visibleRange, keyWidth, settings, snapshot, isManualNote);
+  if (midi) drawNotes(ctx, midi.notes, judgementY, visibleRange, keyWidth, settings, trackNoteColors, snapshot, isManualNote);
   drawJudgementLine(ctx, width, judgementY);
   drawKeyboard(ctx, width, height, noteAreaHeight, visibleRange, keyWidth, settings, snapshot);
 }
@@ -85,11 +87,11 @@ function drawGrid(
 function drawNotes(
   ctx: CanvasRenderingContext2D,
   notes: ParsedNote[],
-  noteAreaHeight: number,
   judgementY: number,
   range: ViewRange,
   keyWidth: number,
   settings: AppSettings,
+  trackNoteColors: ReadonlyMap<string, NoteColors>,
   snapshot: EngineSnapshot,
   isManualNote: (note: ParsedNote) => boolean,
 ): void {
@@ -110,8 +112,10 @@ function drawNotes(
     const runtime = snapshot.noteRuntime.get(note.id);
     const manual = isManualNote(note);
     const activeRange = isInsideRange(note.midi, settings.userKeyRange);
+    const colors = trackNoteColors.get(note.trackId) ?? settings.noteColors;
+    const baseColor = note.midi % 2 === 0 ? colors.evenNote : colors.oddNote;
 
-    ctx.fillStyle = noteColor(note.midi, activeRange, runtime?.state ?? "pending", snapshot.pressedNotes.has(note.midi), settings);
+    ctx.fillStyle = noteColor(baseColor, activeRange, runtime?.state ?? "pending", snapshot.pressedNotes.has(note.midi));
     ctx.strokeStyle = manual ? "rgba(168, 224, 255, 0.45)" : "rgba(255, 211, 124, 0.25)";
     roundRect(ctx, x, y, Math.max(2, keyWidth - 2), h, 4);
     ctx.fill();
@@ -119,10 +123,9 @@ function drawNotes(
   }
 }
 
-function noteColor(midi: number, activeRange: boolean, state: string, pressed: boolean, settings: AppSettings): string {
+function noteColor(baseColor: string, activeRange: boolean, state: string, pressed: boolean): string {
   if (state === "missed" || state === "missed-but-held" || state === "failed-after-hit") return "#686f7c";
   if (!activeRange) return "#363b46";
-  const baseColor = midi % 2 === 0 ? settings.noteColors.evenNote : settings.noteColors.oddNote;
   if (state === "held-correct" || state === "completed" || pressed) return feedbackColor(baseColor);
   return baseColor;
 }
@@ -218,66 +221,4 @@ function feedbackColor(hex: string): string {
     s: hsv.v >= 96 ? Math.max(0, hsv.s - 30) : Math.max(0, hsv.s - 8),
     v: Math.min(100, hsv.v + 24),
   });
-}
-
-type HsvColor = {
-  h: number;
-  s: number;
-  v: number;
-};
-
-function hexToHsv(hex: string): HsvColor | null {
-  const normalized = hex.replace("#", "");
-  if (!/^[0-9a-f]{6}$/i.test(normalized)) return null;
-
-  const r = Number.parseInt(normalized.slice(0, 2), 16) / 255;
-  const g = Number.parseInt(normalized.slice(2, 4), 16) / 255;
-  const b = Number.parseInt(normalized.slice(4, 6), 16) / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const delta = max - min;
-
-  let h = 0;
-  if (delta !== 0) {
-    if (max === r) h = ((g - b) / delta) % 6;
-    if (max === g) h = (b - r) / delta + 2;
-    if (max === b) h = (r - g) / delta + 4;
-    h *= 60;
-    if (h < 0) h += 360;
-  }
-
-  return {
-    h,
-    s: max === 0 ? 0 : (delta / max) * 100,
-    v: max * 100,
-  };
-}
-
-function hsvToHex(hsv: HsvColor): string {
-  const h = ((hsv.h % 360) + 360) % 360;
-  const s = clamp(hsv.s, 0, 100) / 100;
-  const v = clamp(hsv.v, 0, 100) / 100;
-  const c = v * s;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = v - c;
-
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  if (h < 60) [r, g, b] = [c, x, 0];
-  else if (h < 120) [r, g, b] = [x, c, 0];
-  else if (h < 180) [r, g, b] = [0, c, x];
-  else if (h < 240) [r, g, b] = [0, x, c];
-  else if (h < 300) [r, g, b] = [x, 0, c];
-  else [r, g, b] = [c, 0, x];
-
-  return `#${toHex((r + m) * 255)}${toHex((g + m) * 255)}${toHex((b + m) * 255)}`;
-}
-
-function toHex(value: number): string {
-  return Math.round(clamp(value, 0, 255)).toString(16).padStart(2, "0");
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
 }

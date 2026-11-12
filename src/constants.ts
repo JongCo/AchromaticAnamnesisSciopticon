@@ -172,6 +172,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     evenNote: "#4fbcff",
     oddNote: "#ffd37c",
   },
+  trackNoteColors: {},
   abLoop: {
     enabled: false,
     startSec: null,

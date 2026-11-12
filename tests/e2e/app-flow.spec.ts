@@ -101,6 +101,60 @@ test("uploads a MIDI file before entering the selected practice mode", async ({ 
   await expect(guideVolume).toHaveValue("0.37");
 });
 
+test("edits and remembers odd and even falling note colors per MIDI track", async ({ page }) => {
+  await page.goto("/");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "track-colors.mid",
+    mimeType: "audio/midi",
+    buffer: Buffer.from(makeTrackColorMidiFile()),
+  });
+
+  const start = page.getByRole("button", { name: "선택한 MIDI로 시작" });
+  const tracks = page.getByText("트랙", { exact: true });
+  const trackColors = (name: string) => page.locator(".track-row", { hasText: name })
+    .locator(".track-color-swatches .color-swatch")
+    .evaluateAll((swatches) => swatches.map((swatch) => getComputedStyle(swatch).backgroundColor));
+
+  await start.click();
+  await expect(page.getByRole("heading", { name: "내장 SoundFont 준비 중" })).toHaveCount(0, { timeout: 30_000 });
+  await tracks.click();
+
+  const leadColors = await trackColors("Lead");
+  const bassColors = await trackColors("Bass");
+  expect(new Set([...leadColors, ...bassColors]).size).toBe(4);
+  await expectCanvasColors(page, [...leadColors, ...bassColors]);
+
+  const brush = page.getByRole("button", { name: "Lead 노트 색상" });
+  const odd = page.getByRole("button", { name: "홀수 키" });
+  const even = page.getByRole("button", { name: "짝수 키" });
+  await expect(odd).toBeHidden();
+  await brush.click();
+  await expect(brush).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("checkbox", { name: /Lead/ })).toBeChecked();
+  await expect(odd).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("slider", { name: /^H/ }).fill("120");
+  const [newOdd, unchangedEven] = await trackColors("Lead");
+  expect(newOdd).not.toBe(leadColors[0]);
+  expect(unchangedEven).toBe(leadColors[1]);
+
+  await even.click();
+  await page.getByRole("slider", { name: /^H/ }).fill("60");
+  const [unchangedOdd, newEven] = await trackColors("Lead");
+  expect(unchangedOdd).toBe(newOdd);
+  expect(newEven).not.toBe(leadColors[1]);
+  expect(await trackColors("Bass")).toEqual(bassColors);
+  await expectCanvasColors(page, [newOdd, newEven, ...bassColors]);
+
+  await brush.click();
+  await expect(odd).toBeHidden();
+  await page.reload();
+  await page.locator(".library-file-select", { hasText: "track-colors.mid" }).click();
+  await start.click();
+  await tracks.click();
+  expect(await trackColors("Lead")).toEqual([newOdd, newEven]);
+  expect(await trackColors("Bass")).toEqual(bassColors);
+});
+
 test("copies dropped MIDI files into app folders and reopens them later", async ({ page }) => {
   await page.goto("/");
 
@@ -270,6 +324,36 @@ async function dropMidiFile(page: Page, name: string): Promise<void> {
   );
 
   await page.dispatchEvent(".selection-shell", "drop", { dataTransfer });
+}
+
+async function expectCanvasColors(page: Page, colors: string[]): Promise<void> {
+  await expect.poll(() => page.locator("canvas").evaluate((canvas: HTMLCanvasElement, colors) => {
+    const missing = new Set(colors.map((color) => {
+      const [r, g, b] = color.match(/\d+/g)!.map(Number);
+      return (r << 16) | (g << 8) | b;
+    }));
+    const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+    for (let i = 0; i < data.length && missing.size; i += 4) {
+      missing.delete((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]);
+    }
+    return missing.size;
+  }, colors)).toBe(0);
+}
+
+function makeTrackColorMidiFile(): Uint8Array {
+  const header = [...ascii("MThd"), ...uint32(6), 0x00, 0x01, 0x00, 0x02, 0x01, 0xe0];
+  const tracks = ["Lead", "Bass"].flatMap((name, index) => {
+    const events = [
+      0x00, 0xff, 0x03, name.length, ...ascii(name),
+      ...(index === 0 ? [0x00] : [0x83, 0x60]), 0x90, 60, 0x60,
+      0x00, 0x90, 61, 0x60,
+      0x83, 0x60, 0x80, 60, 0x40,
+      0x00, 0x80, 61, 0x40,
+      0x00, 0xff, 0x2f, 0x00,
+    ];
+    return [...ascii("MTrk"), ...uint32(events.length), ...events];
+  });
+  return new Uint8Array([...header, ...tracks]);
 }
 
 function makeTinyMidiFile(): Uint8Array {

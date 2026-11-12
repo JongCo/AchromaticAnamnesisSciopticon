@@ -1,19 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { renderPianoRoll } from "../canvas/renderPianoRoll";
 import type { PlaybackEngine } from "../engine/playbackEngine";
-import type { AppSettings, ParsedMidi } from "../types";
+import type { AppSettings, NoteColors, ParsedMidi } from "../types";
 import { autoViewRange } from "../utils/music";
 
 type PianoRollCanvasProps = {
   midi: ParsedMidi | null;
   settings: AppSettings;
+  trackNoteColors: ReadonlyMap<string, NoteColors>;
   engine: PlaybackEngine;
   zoom: number;
   panMidi: number;
   onSnapshot: () => void;
 };
 
-export function PianoRollCanvas({ midi, settings, engine, zoom, panMidi, onSnapshot }: PianoRollCanvasProps) {
+export function PianoRollCanvas({ midi, settings, trackNoteColors, engine, zoom, panMidi, onSnapshot }: PianoRollCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [sizeVersion, setSizeVersion] = useState(0);
   const baseRange = useMemo(() => autoViewRange(settings.userKeyRange), [settings.userKeyRange]);
@@ -51,6 +52,7 @@ export function PianoRollCanvas({ midi, settings, engine, zoom, panMidi, onSnaps
         height: rect.height,
         midi,
         settings,
+        trackNoteColors,
         viewRange: baseRange,
         snapshot: engine.getSnapshot(),
         zoom,
@@ -63,7 +65,7 @@ export function PianoRollCanvas({ midi, settings, engine, zoom, panMidi, onSnaps
 
     animationId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(animationId);
-  }, [baseRange, engine, midi, onSnapshot, panMidi, settings, sizeVersion, zoom]);
+  }, [baseRange, engine, midi, onSnapshot, panMidi, settings, sizeVersion, trackNoteColors, zoom]);
 
   return <canvas ref={canvasRef} className="piano-roll" />;
 }

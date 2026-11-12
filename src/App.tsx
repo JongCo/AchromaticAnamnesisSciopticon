@@ -17,7 +17,8 @@ import {
   updateMidiLibraryFileDifficulty,
 } from "./services/midiLibrary";
 import { parseMidiFile } from "./services/midiParser";
-import type { AppSettings, MidiLibraryState, MidiNoteMessage, ParsedMidi, PracticeMode } from "./types";
+import type { AppSettings, MidiLibraryState, MidiNoteMessage, NoteColors, ParsedMidi, PracticeMode } from "./types";
+import { resolveTrackNoteColors } from "./utils/colors";
 import { loadSettings, saveSettings } from "./utils/storage";
 import "./styles.css";
 
@@ -57,6 +58,11 @@ export default function App() {
   const activeLibraryFile = performanceKind === "midi"
     ? library.files.find((file) => file.id === selectedLibraryFileId) ?? null
     : null;
+  const activeTrackColorOverrides = selectedLibraryFileId ? settings.trackNoteColors[selectedLibraryFileId] : undefined;
+  const trackNoteColors = useMemo(
+    () => resolveTrackNoteColors(activeMidi?.tracks ?? [], settings.noteColors, activeTrackColorOverrides),
+    [activeMidi, settings.noteColors, activeTrackColorOverrides],
+  );
   const modeLabel = settings.mode === "practice" && settings.practicePlayback === "guide" ? "가이드 모드" : settings.mode;
 
   const prepareSoundFont = useCallback(async (): Promise<boolean> => {
@@ -292,6 +298,12 @@ export default function App() {
     setLibraryError(null);
     try {
       await deleteMidiLibraryFile(fileId);
+      setSettings((current) => {
+        if (!current.trackNoteColors[fileId]) return current;
+        const trackNoteColors = { ...current.trackNoteColors };
+        delete trackNoteColors[fileId];
+        return { ...current, trackNoteColors };
+      });
       setLibrary((current) => ({
         ...current,
         files: current.files.filter((file) => file.id !== fileId),
@@ -342,6 +354,23 @@ export default function App() {
     setSettings(next);
   }, []);
 
+  const updateTrackNoteColor = useCallback((trackId: string, target: keyof NoteColors, color: string) => {
+    if (!selectedLibraryFileId) return;
+    setSettings((current) => {
+      const fileColors = current.trackNoteColors[selectedLibraryFileId];
+      return {
+        ...current,
+        trackNoteColors: {
+          ...current.trackNoteColors,
+          [selectedLibraryFileId]: {
+            ...fileColors,
+            [trackId]: { ...fileColors?.[trackId], [target]: color },
+          },
+        },
+      };
+    });
+  }, [selectedLibraryFileId]);
+
   const handleSoundPresetChange = useCallback((soundPreset: string) => {
     setSettings((current) => ({ ...current, soundPreset }));
   }, []);
@@ -386,6 +415,7 @@ export default function App() {
       <ControlPanel
         midi={activeMidi}
         settings={settings}
+        trackNoteColors={trackNoteColors}
         isFreePlay={performanceKind === "free"}
         midiSupported={midiSupported}
         midiError={midiError}
@@ -399,6 +429,7 @@ export default function App() {
         calibrationStep={calibrationStep}
         onBackToSelection={returnToSelection}
         onSettingsChange={updateSettings}
+        onTrackNoteColorChange={updateTrackNoteColor}
         onSoundPresetChange={handleSoundPresetChange}
         onPlay={async () => {
           if (!(await prepareSoundFont())) return;
@@ -446,6 +477,7 @@ export default function App() {
         <PianoRollCanvas
           midi={activeMidi}
           settings={settings}
+          trackNoteColors={trackNoteColors}
           engine={engine}
           zoom={zoom}
           panMidi={panMidi}

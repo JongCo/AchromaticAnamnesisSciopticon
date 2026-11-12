@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ChevronDown,
+  Paintbrush,
   Pause,
   Palette,
   Play,
@@ -12,11 +13,13 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AB_REST_BEATS, PIANO_MAX_MIDI, PIANO_MIN_MIDI, PLAYBACK_SPEEDS, SOUND_PRESETS } from "../constants";
-import type { AppSettings, MidiInputDevice, ParsedMidi, PracticeWaitGroup, ScoreState } from "../types";
+import type { AppSettings, MidiInputDevice, NoteColors, ParsedMidi, PracticeWaitGroup, ScoreState } from "../types";
+import { hexToHsv, hsvToHex } from "../utils/colors";
+import type { HsvColor } from "../utils/colors";
 import { formatSeconds, midiToPitchOctave } from "../utils/music";
 
 type KeyboardColorTarget = keyof AppSettings["keyboardColors"];
-type NoteColorTarget = keyof AppSettings["noteColors"];
+type NoteColorTarget = keyof NoteColors;
 
 const KEYBOARD_COLOR_LABELS: Record<KeyboardColorTarget, string> = {
   lightKey: "흰색 부분",
@@ -24,13 +27,14 @@ const KEYBOARD_COLOR_LABELS: Record<KeyboardColorTarget, string> = {
 };
 
 const NOTE_COLOR_LABELS: Record<NoteColorTarget, string> = {
-  evenNote: "짝수 노트",
-  oddNote: "홀수 노트",
+  oddNote: "홀수 키",
+  evenNote: "짝수 키",
 };
 
 type ControlPanelProps = {
   midi: ParsedMidi | null;
   settings: AppSettings;
+  trackNoteColors: ReadonlyMap<string, NoteColors>;
   isFreePlay: boolean;
   midiSupported: boolean;
   midiError: string | null;
@@ -44,6 +48,7 @@ type ControlPanelProps = {
   calibrationStep: "idle" | "low" | "high";
   onBackToSelection: () => void;
   onSettingsChange: (settings: AppSettings) => void;
+  onTrackNoteColorChange: (trackId: string, target: NoteColorTarget, color: string) => void;
   onSoundPresetChange: (soundPreset: string) => void;
   onPlay: () => void;
   onPause: () => void;
@@ -57,10 +62,12 @@ type ControlPanelProps = {
 
 export function ControlPanel(props: ControlPanelProps) {
   const [activeColorTarget, setActiveColorTarget] = useState<KeyboardColorTarget | null>(null);
-  const [activeNoteColorTarget, setActiveNoteColorTarget] = useState<NoteColorTarget | null>(null);
+  const [trackColorEditor, setTrackColorEditor] = useState<{ trackId: string; target: NoteColorTarget } | null>(null);
+  const trackColorEditorRef = useRef<HTMLDivElement>(null);
   const {
     midi,
     settings,
+    trackNoteColors,
     isFreePlay,
     midiSupported,
     midiError,
@@ -74,6 +81,7 @@ export function ControlPanel(props: ControlPanelProps) {
     calibrationStep,
     onBackToSelection,
     onSettingsChange,
+    onTrackNoteColorChange,
     onSoundPresetChange,
     onPlay,
     onPause,
@@ -85,6 +93,11 @@ export function ControlPanel(props: ControlPanelProps) {
     onStartCalibration,
   } = props;
 
+  const activeTrackId = trackColorEditor?.trackId;
+  useEffect(() => {
+    trackColorEditorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [activeTrackId]);
+
   const isWaitingPractice = settings.practicePlayback === "wait";
   const accuracy = score.hits + score.misses === 0 ? 100 : (score.hits / (score.hits + score.misses)) * 100;
   const updateKeyboardColor = (target: KeyboardColorTarget, color: string) => {
@@ -92,15 +105,6 @@ export function ControlPanel(props: ControlPanelProps) {
       ...settings,
       keyboardColors: {
         ...settings.keyboardColors,
-        [target]: color,
-      },
-    });
-  };
-  const updateNoteColor = (target: NoteColorTarget, color: string) => {
-    onSettingsChange({
-      ...settings,
-      noteColors: {
-        ...settings.noteColors,
         [target]: color,
       },
     });
@@ -325,22 +329,70 @@ export function ControlPanel(props: ControlPanelProps) {
       {!isFreePlay && (
         <CollapsibleSection title="트랙">
           <div className="track-list">
-            {midi?.tracks.map((track) => (
-              <label key={track.id} className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={settings.selectedTrackIds.includes(track.id)}
-                  onChange={(event) => {
-                    const selectedTrackIds = event.currentTarget.checked
-                      ? [...settings.selectedTrackIds, track.id]
-                      : settings.selectedTrackIds.filter((id) => id !== track.id);
-                    onSettingsChange({ ...settings, selectedTrackIds });
-                  }}
-                />
-                <span>{track.name}</span>
-                <small>{track.noteCount}</small>
-              </label>
-            )) ?? <span className="muted">트랙 없음</span>}
+            {midi?.tracks.map((track) => {
+              const colors = trackNoteColors.get(track.id) ?? settings.noteColors;
+              const editor = trackColorEditor?.trackId === track.id ? trackColorEditor : null;
+              const editorId = `note-colors-${track.id}`;
+
+              return (
+                <div key={track.id}>
+                  <div className="track-row">
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={settings.selectedTrackIds.includes(track.id)}
+                        onChange={(event) => {
+                          const selectedTrackIds = event.currentTarget.checked
+                            ? [...settings.selectedTrackIds, track.id]
+                            : settings.selectedTrackIds.filter((id) => id !== track.id);
+                          onSettingsChange({ ...settings, selectedTrackIds });
+                        }}
+                      />
+                      <span>{track.name}</span>
+                      <small>{track.noteCount}</small>
+                    </label>
+                    <div className="track-color-swatches" aria-hidden="true">
+                      <span className="color-swatch" style={{ backgroundColor: colors.oddNote }} />
+                      <span className="color-swatch" style={{ backgroundColor: colors.evenNote }} />
+                    </div>
+                    <button
+                      type="button"
+                      className="track-color-toggle"
+                      aria-label={`${track.name} 노트 색상`}
+                      title={`${track.name} 노트 색상`}
+                      aria-expanded={!!editor}
+                      aria-controls={editor ? editorId : undefined}
+                      onClick={() => setTrackColorEditor(editor ? null : { trackId: track.id, target: "oddNote" })}
+                    >
+                      <Paintbrush size={16} aria-hidden="true" />
+                    </button>
+                  </div>
+                  {editor && (
+                    <div id={editorId} className="track-color-editor" ref={trackColorEditorRef}>
+                      <div className="color-button-row">
+                        {(["oddNote", "evenNote"] as const).map((target) => (
+                          <button
+                            key={target}
+                            type="button"
+                            className={editor.target === target ? "color-button active" : "color-button"}
+                            aria-pressed={editor.target === target}
+                            onClick={() => setTrackColorEditor({ trackId: track.id, target })}
+                          >
+                            <span className="color-swatch" style={{ backgroundColor: colors[target] }} />
+                            {NOTE_COLOR_LABELS[target]}
+                          </button>
+                        ))}
+                      </div>
+                      <HsvColorPicker
+                        label={NOTE_COLOR_LABELS[editor.target]}
+                        value={colors[editor.target]}
+                        onChange={(color) => onTrackNoteColorChange(track.id, editor.target, color)}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            }) ?? <span className="muted">트랙 없음</span>}
           </div>
         </CollapsibleSection>
       )}
@@ -402,30 +454,6 @@ export function ControlPanel(props: ControlPanelProps) {
                 label={KEYBOARD_COLOR_LABELS[activeColorTarget]}
                 value={settings.keyboardColors[activeColorTarget]}
                 onChange={(color) => updateKeyboardColor(activeColorTarget, color)}
-              />
-            )}
-          </div>
-          <div className="keyboard-colors">
-            <div className="section-title">노트 색상</div>
-            <div className="color-button-row">
-              {(["evenNote", "oddNote"] as NoteColorTarget[]).map((target) => (
-                <button
-                  key={target}
-                  type="button"
-                  className={activeNoteColorTarget === target ? "color-button active" : "color-button"}
-                  onClick={() => setActiveNoteColorTarget(activeNoteColorTarget === target ? null : target)}
-                >
-                  <Palette size={15} />
-                  <span className="color-swatch" style={{ backgroundColor: settings.noteColors[target] }} />
-                  {NOTE_COLOR_LABELS[target]}
-                </button>
-              ))}
-            </div>
-            {activeNoteColorTarget && (
-              <HsvColorPicker
-                label={NOTE_COLOR_LABELS[activeNoteColorTarget]}
-                value={settings.noteColors[activeNoteColorTarget]}
-                onChange={(color) => updateNoteColor(activeNoteColorTarget, color)}
               />
             )}
           </div>
@@ -510,12 +538,6 @@ type RangeControlProps = {
   onChange: (value: number) => void;
 };
 
-type HsvColor = {
-  h: number;
-  s: number;
-  v: number;
-};
-
 type HsvColorPickerProps = {
   label: string;
   value: string;
@@ -523,7 +545,7 @@ type HsvColorPickerProps = {
 };
 
 function HsvColorPicker({ label, value, onChange }: HsvColorPickerProps) {
-  const [hsv, setHsv] = useState<HsvColor>(() => hexToHsv(value));
+  const [hsv, setHsv] = useState<HsvColor>(() => pickerHsv(value));
   const lastLocalHexRef = useRef(value);
   const lastLabelRef = useRef(label);
 
@@ -532,7 +554,7 @@ function HsvColorPicker({ label, value, onChange }: HsvColorPickerProps) {
     lastLabelRef.current = label;
     if (!labelChanged && value === lastLocalHexRef.current) return;
     lastLocalHexRef.current = value;
-    setHsv(hexToHsv(value));
+    setHsv(pickerHsv(value));
   }, [label, value]);
 
   const setChannel = (channel: keyof HsvColor, nextValue: number) => {
@@ -601,68 +623,8 @@ function RangeControl({ label, min, max, step, value, suffix, displayValue, onCh
   );
 }
 
-function hexToHsv(hex: string): HsvColor {
-  const rgb = hexToRgb(hex) ?? hexToRgb("#e8edf4");
-  if (!rgb) return { h: 0, s: 0, v: 100 };
-
-  const r = rgb.r / 255;
-  const g = rgb.g / 255;
-  const b = rgb.b / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const delta = max - min;
-
-  let h = 0;
-  if (delta !== 0) {
-    if (max === r) h = ((g - b) / delta) % 6;
-    if (max === g) h = (b - r) / delta + 2;
-    if (max === b) h = (r - g) / delta + 4;
-    h *= 60;
-    if (h < 0) h += 360;
-  }
-
-  return {
-    h: Math.round(h),
-    s: Math.round(max === 0 ? 0 : (delta / max) * 100),
-    v: Math.round(max * 100),
-  };
-}
-
-function hsvToHex(hsv: HsvColor): string {
-  const h = ((hsv.h % 360) + 360) % 360;
-  const s = clamp(hsv.s, 0, 100) / 100;
-  const v = clamp(hsv.v, 0, 100) / 100;
-  const c = v * s;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = v - c;
-
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  if (h < 60) [r, g, b] = [c, x, 0];
-  else if (h < 120) [r, g, b] = [x, c, 0];
-  else if (h < 180) [r, g, b] = [0, c, x];
-  else if (h < 240) [r, g, b] = [0, x, c];
-  else if (h < 300) [r, g, b] = [x, 0, c];
-  else [r, g, b] = [c, 0, x];
-
-  return `#${toHex((r + m) * 255)}${toHex((g + m) * 255)}${toHex((b + m) * 255)}`;
-}
-
-function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
-  const normalized = hex.replace("#", "");
-  if (!/^[0-9a-f]{6}$/i.test(normalized)) return null;
-  return {
-    r: Number.parseInt(normalized.slice(0, 2), 16),
-    g: Number.parseInt(normalized.slice(2, 4), 16),
-    b: Number.parseInt(normalized.slice(4, 6), 16),
-  };
-}
-
-function toHex(value: number): string {
-  return Math.round(clamp(value, 0, 255)).toString(16).padStart(2, "0");
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
+function pickerHsv(value: string): HsvColor {
+  const hsv = hexToHsv(value) ?? hexToHsv("#e8edf4");
+  if (!hsv) return { h: 0, s: 0, v: 100 };
+  return { h: Math.round(hsv.h), s: Math.round(hsv.s), v: Math.round(hsv.v) };
 }
