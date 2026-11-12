@@ -101,6 +101,38 @@ test("uploads a MIDI file before entering the selected practice mode", async ({ 
   await expect(guideVolume).toHaveValue("0.37");
 });
 
+test("toggles MIDI playback with Space and preserves focused track controls", async ({ page }) => {
+  await page.goto("/");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "space-playback.mid",
+    mimeType: "audio/midi",
+    buffer: Buffer.from(makeTinyMidiFile()),
+  });
+  await page.getByRole("button", { name: "선택한 MIDI로 시작" }).click();
+  await expect(page.getByRole("heading", { name: "내장 SoundFont 준비 중" })).toHaveCount(0, { timeout: 30_000 });
+
+  const play = page.getByTitle("Play", { exact: true });
+  const pause = page.getByTitle("Pause", { exact: true });
+  await expect(play).toBeVisible();
+  await page.keyboard.down("Space");
+  await expect(pause).toBeVisible();
+  await page.keyboard.down("Space");
+  await page.keyboard.up("Space");
+  await expect(pause).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(play).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(pause).toBeVisible();
+  await pause.click();
+
+  await page.getByText("트랙", { exact: true }).click();
+  const track = page.getByRole("checkbox", { name: /Tiny Track/ });
+  await expect(track).toBeChecked();
+  await track.press("Space");
+  await expect(track).not.toBeChecked();
+  await expect(play).toBeVisible();
+});
+
 test("edits and remembers odd and even falling note colors per MIDI track", async ({ page }) => {
   await page.goto("/");
   await page.locator('input[type="file"]').setInputFiles({

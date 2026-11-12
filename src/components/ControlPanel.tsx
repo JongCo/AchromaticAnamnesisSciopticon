@@ -50,8 +50,7 @@ type ControlPanelProps = {
   onSettingsChange: (settings: AppSettings) => void;
   onTrackNoteColorChange: (trackId: string, target: NoteColorTarget, color: string) => void;
   onSoundPresetChange: (soundPreset: string) => void;
-  onPlay: () => void;
-  onPause: () => void;
+  onTogglePlayback: () => void;
   onStop: () => void;
   onSeek: (seconds: number) => void;
   onSetAbPoint: (point: "A" | "B") => void;
@@ -83,8 +82,7 @@ export function ControlPanel(props: ControlPanelProps) {
     onSettingsChange,
     onTrackNoteColorChange,
     onSoundPresetChange,
-    onPlay,
-    onPause,
+    onTogglePlayback,
     onStop,
     onSeek,
     onSetAbPoint,
@@ -125,7 +123,7 @@ export function ControlPanel(props: ControlPanelProps) {
 
       {!isFreePlay && (
         <section className="panel-section transport">
-          <button type="button" onClick={isPlaying ? onPause : onPlay} title={isPlaying ? "Pause" : "Play"}>
+          <button type="button" onClick={onTogglePlayback} title={isPlaying ? "Pause" : "Play"} aria-keyshortcuts="Space">
             {isPlaying ? <Pause size={17} /> : <Play size={17} />}
           </button>
           <button type="button" onClick={onStop} title="Stop">

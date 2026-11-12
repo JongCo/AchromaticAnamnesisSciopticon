@@ -52,6 +52,7 @@ export default function App() {
   const [isMenuOpen, setIsMenuOpen] = useState(true);
   const calibrationMinRef = useRef<number | null>(null);
   const lastUiSnapshotMsRef = useRef(0);
+  const pendingPlaybackRef = useRef<symbol | null>(null);
   const audio = useMemo(() => new AudioEngine(), []);
   const engine = useMemo(() => new PlaybackEngine(settings, audio), [audio]);
   const activeMidi = performanceKind === "free" ? null : midi;
@@ -344,11 +345,56 @@ export default function App() {
     refreshSnapshot(true);
   }, [engine, prepareSoundFont, refreshSnapshot]);
 
-  const returnToSelection = useCallback(() => {
+  const stopPlayback = useCallback(() => {
+    pendingPlaybackRef.current = null;
     engine.stop();
     refreshSnapshot(true);
-    setView("select");
   }, [engine, refreshSnapshot]);
+
+  const returnToSelection = useCallback(() => {
+    stopPlayback();
+    setView("select");
+  }, [stopPlayback]);
+
+  const togglePlayback = useCallback(async () => {
+    if (pendingPlaybackRef.current || engine.getSnapshot().isPlaying) {
+      pendingPlaybackRef.current = null;
+      engine.pause();
+      refreshSnapshot(true);
+      return;
+    }
+
+    const request = Symbol();
+    pendingPlaybackRef.current = request;
+    try {
+      if (!(await prepareSoundFont()) || pendingPlaybackRef.current !== request) return;
+      await audio.ensureStarted();
+      if (pendingPlaybackRef.current !== request) return;
+      engine.play();
+      refreshSnapshot(true);
+    } finally {
+      if (pendingPlaybackRef.current === request) pendingPlaybackRef.current = null;
+    }
+  }, [audio, engine, prepareSoundFont, refreshSnapshot]);
+
+  useEffect(() => {
+    if (view !== "perform" || !activeMidi) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || event.defaultPrevented || event.isComposing) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (
+        target.isContentEditable || target.closest("button, input, select, textarea, summary")
+      )) return;
+
+      event.preventDefault();
+      if (!event.repeat) void togglePlayback();
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activeMidi, togglePlayback, view]);
 
   const updateSettings = useCallback((next: AppSettings) => {
     setSettings(next);
@@ -431,20 +477,8 @@ export default function App() {
         onSettingsChange={updateSettings}
         onTrackNoteColorChange={updateTrackNoteColor}
         onSoundPresetChange={handleSoundPresetChange}
-        onPlay={async () => {
-          if (!(await prepareSoundFont())) return;
-          await audio.ensureStarted();
-          engine.play();
-          refreshSnapshot(true);
-        }}
-        onPause={() => {
-          engine.pause();
-          refreshSnapshot(true);
-        }}
-        onStop={() => {
-          engine.stop();
-          refreshSnapshot(true);
-        }}
+        onTogglePlayback={togglePlayback}
+        onStop={stopPlayback}
         onSeek={(seconds) => {
           engine.seek(seconds);
           refreshSnapshot(true);
