@@ -85,12 +85,12 @@ export class AudioEngine {
 
   noteOn(id: string, midi: number, velocity = 0.8, source: "performance" | "guide" = "performance"): void {
     if (!this.synth || this.voices.has(id)) return;
-    const normalizedVelocity = Math.round(Math.min(1, Math.max(0, velocity)) * 127);
-    if (normalizedVelocity === 0) return;
+    const midiVelocity = source === "guide" ? 90 : Math.round(Math.min(1, Math.max(0, velocity)) * 127);
+    if (midiVelocity === 0) return;
 
     const channel = source === "guide" ? GUIDE_CHANNEL : SYNTH_CHANNEL;
     this.voices.set(id, { midi, channel });
-    this.synth.noteOn(channel, midi, normalizedVelocity);
+    this.synth.noteOn(channel, midi, midiVelocity);
   }
 
   noteOff(id: string): void {

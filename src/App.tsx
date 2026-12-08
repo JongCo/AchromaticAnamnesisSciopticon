@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, FolderPlus, Pencil, Play, Settings, Trash2, Upload, X } from "lucide-react";
+import { DEFAULT_SETTINGS } from "./constants";
 import { ControlPanel } from "./components/ControlPanel";
 import { PianoRollCanvas } from "./components/PianoRollCanvas";
 import { PlaybackEngine } from "./engine/playbackEngine";
@@ -25,6 +26,7 @@ import "./styles.css";
 type CalibrationStep = "idle" | "low" | "high";
 type AppView = "select" | "perform";
 type PerformanceKind = "midi" | "free";
+type MidiLibrarySort = "name" | "added" | "difficulty";
 type SoundFontStatus = {
   status: "loading" | "error";
   message?: string;
@@ -34,6 +36,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [midi, setMidi] = useState<ParsedMidi | null>(null);
   const [library, setLibrary] = useState<MidiLibraryState>({ folders: [], files: [] });
+  const [midiLibrarySort, setMidiLibrarySort] = useState<MidiLibrarySort>("added");
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [selectedLibraryFileId, setSelectedLibraryFileId] = useState<string | null>(null);
   const [libraryError, setLibraryError] = useState<string | null>(null);
@@ -353,6 +356,7 @@ export default function App() {
 
   const returnToSelection = useCallback(() => {
     stopPlayback();
+    setSettings((current) => ({ ...current, abLoop: { ...DEFAULT_SETTINGS.abLoop } }));
     setView("select");
   }, [stopPlayback]);
 
@@ -429,10 +433,12 @@ export default function App() {
         selectedFolderId={selectedFolderId}
         selectedLibraryFileId={selectedLibraryFileId}
         selectedMode={settings.mode}
+        midiLibrarySort={midiLibrarySort}
         libraryError={libraryError}
         isAddingLibraryFiles={pendingLibraryImports > 0}
         enteringLibraryFileIds={enteringLibraryFileIds}
         onModeSelect={handleModeSelect}
+        onMidiLibrarySortChange={setMidiLibrarySort}
         onImportFiles={handleImportLibraryFiles}
         onCreateFolder={handleCreateFolder}
         onSelectFolder={handleFolderSelect}
@@ -534,10 +540,12 @@ type MidiSelectionScreenProps = {
   selectedFolderId: string | null;
   selectedLibraryFileId: string | null;
   selectedMode: PracticeMode;
+  midiLibrarySort: MidiLibrarySort;
   libraryError: string | null;
   isAddingLibraryFiles: boolean;
   enteringLibraryFileIds: string[];
   onModeSelect: (mode: PracticeMode) => void;
+  onMidiLibrarySortChange: (sort: MidiLibrarySort) => void;
   onImportFiles: (source: File[] | DataTransfer) => void;
   onCreateFolder: (name: string) => void;
   onSelectFolder: (folderId: string) => void;
@@ -556,10 +564,12 @@ function MidiSelectionScreen({
   selectedFolderId,
   selectedLibraryFileId,
   selectedMode,
+  midiLibrarySort,
   libraryError,
   isAddingLibraryFiles,
   enteringLibraryFileIds,
   onModeSelect,
+  onMidiLibrarySortChange,
   onImportFiles,
   onCreateFolder,
   onSelectFolder,
@@ -580,6 +590,16 @@ function MidiSelectionScreen({
   const [deleteConfirmationFileId, setDeleteConfirmationFileId] = useState<string | null>(null);
   const [deletingLibraryFileIds, setDeletingLibraryFileIds] = useState<string[]>([]);
   const selectedFolderFiles = library.files.filter((file) => file.folderId === selectedFolderId);
+  const sortedFolderFiles = [...selectedFolderFiles].sort((a, b) => {
+    if (midiLibrarySort === "name") {
+      return (a.displayName ?? a.name).localeCompare(b.displayName ?? b.name, "ko", { numeric: true, sensitivity: "base" })
+        || b.createdAt - a.createdAt;
+    }
+    if (midiLibrarySort === "difficulty") {
+      return a.difficulty - b.difficulty || b.createdAt - a.createdAt;
+    }
+    return b.createdAt - a.createdAt || a.name.localeCompare(b.name, "ko", { numeric: true, sensitivity: "base" });
+  });
   const selectedFolder = library.folders.find((folder) => folder.id === selectedFolderId);
 
   const submitFolder = () => {
@@ -722,10 +742,25 @@ function MidiSelectionScreen({
           <section className="library-files" aria-label="MIDI 라이브러리">
             <div className="library-title-row">
               <strong>{selectedFolder?.name ?? "폴더 없음"}</strong>
-              <span>{selectedFolderFiles.length} MIDI</span>
+              <div className="library-file-sort-tools">
+                <label className="library-file-sort-label">
+                  정렬
+                  <select
+                    className="library-file-sort"
+                    aria-label="MIDI 정렬 기준"
+                    value={midiLibrarySort}
+                    onChange={(event) => onMidiLibrarySortChange(event.currentTarget.value as MidiLibrarySort)}
+                  >
+                    <option value="name">이름순</option>
+                    <option value="added">추가순</option>
+                    <option value="difficulty">난이도순</option>
+                  </select>
+                </label>
+                <span>{selectedFolderFiles.length} MIDI</span>
+              </div>
             </div>
             <div className="library-file-list">
-              {selectedFolderFiles.map((file) => (
+              {sortedFolderFiles.map((file) => (
                 <div
                   key={file.id}
                   className={[
