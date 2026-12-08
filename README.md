@@ -2,6 +2,8 @@
 
 Vite + React + TypeScript + Canvas 2D로 만든 AchromaticAnamnesisSciopticon MIDI 피아노 연습 앱입니다. 모든 반음이 같은 폭의 isomorphic key로 표시되고, MIDI 파일의 낙하 노트를 Web MIDI 입력으로 따라 칠 수 있습니다.
 
+> 코드 구조, 파일별 메서드 색인, 데이터 흐름은 [CODE_INDEX.md](CODE_INDEX.md)를 참고하세요.
+
 ## 실행
 
 ```bash
